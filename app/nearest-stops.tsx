@@ -1,13 +1,18 @@
-import { View, Text, StyleSheet, Pressable, FlatList, ActivityIndicator, useWindowDimensions } from 'react-native';
+import { View, Text, StyleSheet, Pressable, FlatList, ActivityIndicator, useWindowDimensions, Platform } from 'react-native';
 import { SafeAreaView, Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import * as Linking from 'expo-linking';
-import Slider from '@react-native-community/slider';
 import { getAllStops } from '../utils/api';
 import type { Stop } from '../types/database';
+
+// Only import native Slider on non-web
+let NativeSlider: any = null;
+if (Platform.OS !== 'web') {
+    NativeSlider = require('@react-native-community/slider').default;
+}
 
 const MIN_KM = 5;
 const MAX_KM = 12;
@@ -191,17 +196,34 @@ export default function NearestStopsScreen() {
                                         <Text style={styles.sliderTitle}>Search Radius</Text>
                                         <Text style={styles.sliderValue}>{formatKm(radiusKm)} km</Text>
                                     </View>
-                                    <Slider
-                                        style={styles.slider}
-                                        minimumValue={MIN_KM}
-                                        maximumValue={MAX_KM}
-                                        step={STEP_KM}
-                                        value={radiusKm}
-                                        minimumTrackTintColor="#F43F5E"
-                                        maximumTrackTintColor="#E5E7EB"
-                                        thumbTintColor="#2D3748"
-                                        onValueChange={setRadiusKm}
-                                    />
+                                    {Platform.OS === 'web' ? (
+                                        <input
+                                            type="range"
+                                            min={MIN_KM}
+                                            max={MAX_KM}
+                                            step={STEP_KM}
+                                            value={radiusKm}
+                                            onChange={(e: any) => setRadiusKm(Number(e.target.value))}
+                                            style={{
+                                                width: '100%',
+                                                height: 36,
+                                                accentColor: '#F43F5E',
+                                                cursor: 'pointer',
+                                            }}
+                                        />
+                                    ) : NativeSlider ? (
+                                        <NativeSlider
+                                            style={styles.slider}
+                                            minimumValue={MIN_KM}
+                                            maximumValue={MAX_KM}
+                                            step={STEP_KM}
+                                            value={radiusKm}
+                                            minimumTrackTintColor="#F43F5E"
+                                            maximumTrackTintColor="#E5E7EB"
+                                            thumbTintColor="#2D3748"
+                                            onValueChange={setRadiusKm}
+                                        />
+                                    ) : null}
                                     <View style={styles.sliderLabels}>
                                         <Text style={styles.sliderLabel}>{MIN_KM} km</Text>
                                         <Text style={styles.sliderLabel}>{MAX_KM} km</Text>

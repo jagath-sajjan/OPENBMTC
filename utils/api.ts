@@ -1,9 +1,14 @@
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 import type { Stop, Route } from '../types/database';
 
 // Base URL for the Open BMTC API
-const API_BASE_URL = 'https://open-bmtc-api.vercel.app/api';
+// On web, use relative path — Vercel rewrites proxy requests to avoid CORS
+// On native, use the full URL directly
+const API_BASE_URL = Platform.OS === 'web'
+    ? '/api'
+    : 'https://open-bmtc-api.vercel.app/api';
 const ALL_STOPS_CACHE_KEY = 'all_stops_cache_v1';
 const ROUTE_ENDPOINTS_CACHE_KEY = 'route_endpoints_cache_v1';
 const STOPS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;

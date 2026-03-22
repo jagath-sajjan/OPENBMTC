@@ -1,8 +1,13 @@
-import { View, Text, StyleSheet, Pressable, Modal, ScrollView, useWindowDimensions, ActivityIndicator, TouchableWithoutFeedback } from 'react-native';
+import { View, Text, StyleSheet, Pressable, Modal, ScrollView, useWindowDimensions, ActivityIndicator, TouchableWithoutFeedback, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
 import { useState, useEffect } from 'react';
 import { getRouteDetailsAPI } from '../utils/api';
+
+// Only import BlurView on native
+let BlurView: any = null;
+if (Platform.OS !== 'web') {
+    BlurView = require('expo-blur').BlurView;
+}
 
 interface RouteDetailsModalProps {
     visible: boolean;
@@ -80,6 +85,129 @@ export default function RouteDetailsModal({ visible, routeId, onClose }: RouteDe
     const isCircular = firstStop === lastStop ||
         (sortedStops.length > 2 && sortedStops[0]?.properties?.name === sortedStops[stopCount - 1]?.properties?.name);
 
+    const modalContent = (
+        <>
+            {/* Header */}
+            <View style={styles.header}>
+                <View style={styles.routeBadge}>
+                    <Text style={styles.routeBadgeText}>{routeId}</Text>
+                </View>
+                <Pressable
+                    style={({ pressed }) => [
+                        styles.closeButton,
+                        pressed && styles.closeButtonPressed
+                    ]}
+                    onPress={onClose}
+                >
+                    <Ionicons name="close" size={24} color="#1F2937" />
+                </Pressable>
+            </View>
+
+            {/* Loading State */}
+            {loading && (
+                <View style={styles.loadingContainer}>
+                    <ActivityIndicator size="large" color="#1F2937" />
+                    <Text style={styles.loadingText}>Loading route details...</Text>
+                </View>
+            )}
+
+            {/* Content */}
+            {!loading && routeData && stops.length > 0 && (
+                <>
+                    {/* Route Title */}
+                    <View style={styles.titleContainer}>
+                        <Text style={styles.routeTitle}>
+                            {firstStop} {isCircular ? '↻' : '⇄'} {lastStop}
+                        </Text>
+                        {isFallback && (
+                            <View style={styles.fallbackNotice}>
+                                <Ionicons name="information-circle" size={14} color="#F59E0B" />
+                                <Text style={styles.fallbackText}>Stop order may be approximate</Text>
+                            </View>
+                        )}
+                        <View style={styles.statsContainer}>
+                            <View style={styles.stat}>
+                                <Ionicons name="location" size={14} color="#6B7280" />
+                                <Text style={styles.statText}>{stopCount} STOPS</Text>
+                            </View>
+                            {isCircular && (
+                                <>
+                                    <View style={styles.statDivider} />
+                                    <View style={styles.stat}>
+                                        <Ionicons name="sync" size={14} color="#6B7280" />
+                                        <Text style={styles.statText}>CIRCULAR</Text>
+                                    </View>
+                                </>
+                            )}
+                        </View>
+                    </View>
+
+                    {/* Stops List - Scrollable */}
+                    <ScrollView
+                        style={styles.stopsContainer}
+                        contentContainerStyle={styles.stopsContent}
+                        showsVerticalScrollIndicator={true}
+                        scrollEnabled={true}
+                    >
+                        <View style={styles.routeLine}>
+                            {sortedStops.map((stop: any, index: number) => {
+                                const isFirst = index === 0;
+                                const isLast = index === stopCount - 1;
+                                const stopName = stop.properties?.name || 'Unknown Stop';
+
+                                return (
+                                    <View key={`${stopName}-${index}`} style={styles.stopItemWrapper}>
+                                        {!isLast && (
+                                            <View style={styles.lineSegmentContainer}>
+                                                <View style={styles.lineSegment} />
+                                                <View style={styles.directionArrow}>
+                                                    <Ionicons name="chevron-down" size={12} color="#F43F5E" />
+                                                </View>
+                                            </View>
+                                        )}
+                                        <View style={styles.stopItem}>
+                                            <View style={styles.stopIconContainer}>
+                                                <View style={[
+                                                    styles.stopIcon,
+                                                    (isFirst || isLast) && styles.stopIconLarge
+                                                ]}>
+                                                    <View style={styles.stopIconInner} />
+                                                </View>
+                                            </View>
+                                            <Text style={[
+                                                styles.stopName,
+                                                (isFirst || isLast) && styles.stopNameBold
+                                            ]}>
+                                                {stopName}
+                                            </Text>
+                                        </View>
+                                    </View>
+                                );
+                            })}
+                        </View>
+                    </ScrollView>
+                </>
+            )}
+
+            {/* Error State */}
+            {!loading && (!routeData || stops.length === 0) && (
+                <View style={styles.errorContainer}>
+                    <Ionicons name="alert-circle" size={48} color="#EF4444" />
+                    <Text style={styles.errorText}>Failed to load route details</Text>
+                    <Pressable
+                        style={({ pressed }) => [
+                            styles.retryButton,
+                            pressed && styles.retryButtonPressed
+                        ]}
+                        onPress={loadRouteDetails}
+                    >
+                        <Text style={styles.retryButtonText}>Retry</Text>
+                    </Pressable>
+                </View>
+            )}
+        </>
+    );
+
     return (
         <Modal
             visible={visible}
@@ -87,134 +215,31 @@ export default function RouteDetailsModal({ visible, routeId, onClose }: RouteDe
             animationType="fade"
             onRequestClose={onClose}
         >
-            <BlurView intensity={20} style={styles.blurView}>
-                <View style={styles.modalContainer}>
-                    <View style={styles.modal}>
-                        {/* Header */}
-                        <View style={styles.header}>
-                            <View style={styles.routeBadge}>
-                                <Text style={styles.routeBadgeText}>{routeId}</Text>
-                            </View>
-                            <Pressable
-                                style={({ pressed }) => [
-                                    styles.closeButton,
-                                    pressed && styles.closeButtonPressed
-                                ]}
-                                onPress={onClose}
-                            >
-                                <Ionicons name="close" size={24} color="#1F2937" />
-                            </Pressable>
+            {Platform.OS === 'web' ? (
+                <View style={[styles.blurView, { backgroundColor: 'rgba(0, 0, 0, 0.4)' }]}>
+                    <View style={styles.modalContainer}>
+                        <View style={styles.modal}>
+                            {modalContent}
                         </View>
-
-                        {/* Loading State */}
-                        {loading && (
-                            <View style={styles.loadingContainer}>
-                                <ActivityIndicator size="large" color="#1F2937" />
-                                <Text style={styles.loadingText}>Loading route details...</Text>
-                            </View>
-                        )}
-
-                        {/* Content */}
-                        {!loading && routeData && stops.length > 0 && (
-                            <>
-                                {/* Route Title */}
-                                <View style={styles.titleContainer}>
-                                    <Text style={styles.routeTitle}>
-                                        {firstStop} {isCircular ? '↻' : '⇄'} {lastStop}
-                                    </Text>
-                                    {isFallback && (
-                                        <View style={styles.fallbackNotice}>
-                                            <Ionicons name="information-circle" size={14} color="#F59E0B" />
-                                            <Text style={styles.fallbackText}>Stop order may be approximate</Text>
-                                        </View>
-                                    )}
-                                    <View style={styles.statsContainer}>
-                                        <View style={styles.stat}>
-                                            <Ionicons name="location" size={14} color="#6B7280" />
-                                            <Text style={styles.statText}>{stopCount} STOPS</Text>
-                                        </View>
-                                        {isCircular && (
-                                            <>
-                                                <View style={styles.statDivider} />
-                                                <View style={styles.stat}>
-                                                    <Ionicons name="sync" size={14} color="#6B7280" />
-                                                    <Text style={styles.statText}>CIRCULAR</Text>
-                                                </View>
-                                            </>
-                                        )}
-                                    </View>
-                                </View>
-
-                                {/* Stops List - Scrollable */}
-                                <ScrollView
-                                    style={styles.stopsContainer}
-                                    contentContainerStyle={styles.stopsContent}
-                                    showsVerticalScrollIndicator={true}
-                                    scrollEnabled={true}
-                                >
-                                    <View style={styles.routeLine}>
-                                        {/* Render stops with connecting lines */}
-                                        {sortedStops.map((stop: any, index: number) => {
-                                            const isFirst = index === 0;
-                                            const isLast = index === stopCount - 1;
-                                            const stopName = stop.properties?.name || 'Unknown Stop';
-
-                                            return (
-                                                <View key={`${stopName}-${index}`} style={styles.stopItemWrapper}>
-                                                    {/* Connecting Line Segment (except for last item) */}
-                                                    {!isLast && (
-                                                        <View style={styles.lineSegmentContainer}>
-                                                            <View style={styles.lineSegment} />
-                                                            <View style={styles.directionArrow}>
-                                                                <Ionicons name="chevron-down" size={12} color="#F43F5E" />
-                                                            </View>
-                                                        </View>
-                                                    )}
-
-                                                    <View style={styles.stopItem}>
-                                                        <View style={styles.stopIconContainer}>
-                                                            <View style={[
-                                                                styles.stopIcon,
-                                                                (isFirst || isLast) && styles.stopIconLarge
-                                                            ]}>
-                                                                {/* Inner dot for hollow effect */}
-                                                                <View style={styles.stopIconInner} />
-                                                            </View>
-                                                        </View>
-                                                        <Text style={[
-                                                            styles.stopName,
-                                                            (isFirst || isLast) && styles.stopNameBold
-                                                        ]}>
-                                                            {stopName}
-                                                        </Text>
-                                                    </View>
-                                                </View>
-                                            );
-                                        })}
-                                    </View>
-                                </ScrollView>
-                            </>
-                        )}
-
-                        {/* Error State */}
-                        {!loading && (!routeData || stops.length === 0) && (
-                            <View style={styles.errorContainer}>
-                                <Ionicons name="alert-circle" size={48} color="#EF4444" />
-                                <Text style={styles.errorText}>Failed to load route details</Text>
-                                <Pressable
-                                    style={({ pressed }) => [
-                                        styles.retryButton,
-                                        pressed && styles.retryButtonPressed
-                                    ]}
-                                    onPress={loadRouteDetails}
-                                >
-                                    <Text style={styles.retryButtonText}>Retry</Text>
-                                </Pressable>
-                            </View>
-                        )}
                     </View>
                 </View>
-            </BlurView>
+            ) : BlurView ? (
+                <BlurView intensity={20} style={styles.blurView}>
+                    <View style={styles.modalContainer}>
+                        <View style={styles.modal}>
+                            {modalContent}
+                        </View>
+                    </View>
+                </BlurView>
+            ) : (
+                <View style={[styles.blurView, { backgroundColor: 'rgba(0, 0, 0, 0.5)' }]}>
+                    <View style={styles.modalContainer}>
+                        <View style={styles.modal}>
+                            {modalContent}
+                        </View>
+                    </View>
+                </View>
+            )}
         </Modal >
     );
 }

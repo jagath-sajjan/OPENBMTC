@@ -127,7 +127,7 @@ export default function HomeScreen() {
           style={styles.scrollView}
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: (Platform.OS === 'ios' ? 90 : 85) + insets.bottom }
+            { paddingBottom: (Platform.OS === 'android' ? 85 : 90) + insets.bottom }
           ]}
           showsVerticalScrollIndicator={false}
         >
