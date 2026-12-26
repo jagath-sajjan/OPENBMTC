@@ -8,6 +8,8 @@ import type {
     RouteDetailsResult,
     LiveVehiclesResponse,
     LiveEtaResponse,
+    BetweenStopsResponse,
+    RouteLeg,
 } from '../types/database';
 
 const PROD_API_URL = 'https://bapi.jagath.work/api';
@@ -521,6 +523,134 @@ export async function getLiveEtaAPI(
         timeout: 10000,
     });
     return response.data as LiveEtaResponse;
+}
+
+/**
+ * Fetch aggregated stops inside a bounding box for map viewport rendering.
+ */
+export async function getStopsInBboxAPI(
+    bbox: string,
+    limit: number = 250
+): Promise<Stop[]> {
+    const response = await apiClient.get('/bmtc/aggregated', {
+        params: { bbox, limit: Math.min(Math.max(limit, 1), 500) },
+    });
+    const features = Array.isArray(response.data?.features) ? response.data.features : [];
+    return features.map(mapFeatureToStop);
+}
+
+/**
+ * Fetch road-snapped route LineString GeoJSON features for map display.
+ */
+export async function getRouteMapFeaturesAPI(routeId: string) {
+    const response = await apiClient.get('/bmtc/routes', {
+        params: {
+            routeId: routeId.trim(),
+            simplify: 0.0002,
+            includeStops: 1,
+            limit: 12,
+        },
+    });
+    return Array.isArray(response.data?.features) ? response.data.features : [];
+}
+
+/**
+ * Fetch exact stop GeoJSON features serving a route for accurate map pins.
+ */
+export async function getRouteStopFeaturesAPI(routeId: string) {
+    const response = await apiClient.get('/bmtc/stops', {
+        params: {
+            routeId: routeId.trim(),
+            limit: 400,
+        },
+    });
+    return Array.isArray(response.data?.features) ? response.data.features : [];
+}
+
+/**
+ * Find direct and 1-transfer BMTC routes between two stops.
+ * Uses /bmtc/between when deployed, falling back to client-side matching if the server returns 404.
+ */
+export async function findRoutesBetweenStopsAPI(
+    from: string,
+    to: string,
+    limit: number = 20
+): Promise<BetweenStopsResponse> {
+    try {
+        const response = await apiClient.get('/bmtc/between', {
+            params: { from: from.trim(), to: to.trim(), limit },
+            timeout: 15000,
+        });
+        return response.data as BetweenStopsResponse;
+    } catch (err: any) {
+        if (err?.response?.status !== 404) {
+            throw err;
+        }
+        // Seamless fallback while bapi.jagath.work is awaiting deploy of /api/bmtc/between
+        const [fromStop, toStop] = await Promise.all([getStopByName(from), getStopByName(to)]);
+        if (!fromStop || !toStop) {
+            throw new Error(!fromStop ? `Origin stop not found: ${from}` : `Destination stop not found: ${to}`);
+        }
+        const fromSet = new Set(fromStop.stop_ids || (fromStop.chalo_stop_id ? [fromStop.chalo_stop_id] : []));
+        const toSet = new Set(toStop.stop_ids || (toStop.chalo_stop_id ? [toStop.chalo_stop_id] : []));
+        const fromRoutes = new Set(fromStop.route_list || []);
+        const shared = (toStop.route_list || []).filter((r) => fromRoutes.has(r)).slice(0, 12);
+
+        const detailResults = await Promise.all(
+            shared.map((r) => getRouteDetailsAPI(r).catch(() => null))
+        );
+
+        const direct: RouteLeg[] = [];
+        detailResults.forEach((res) => {
+            if (!res) return;
+            for (const dir of res.directions) {
+                let fromIdx = -1;
+                let toIdx = -1;
+                for (let i = 0; i < dir.stops.length; i++) {
+                    const st = dir.stops[i];
+                    const matchFrom =
+                        (st.stop_id && fromSet.has(st.stop_id)) ||
+                        st.name.toLowerCase() === fromStop.name.toLowerCase();
+                    const matchTo =
+                        (st.stop_id && toSet.has(st.stop_id)) ||
+                        st.name.toLowerCase() === toStop.name.toLowerCase();
+                    if (fromIdx === -1 && matchFrom) fromIdx = i;
+                    else if (fromIdx !== -1 && matchTo) {
+                        toIdx = i;
+                        break;
+                    }
+                }
+                if (fromIdx !== -1 && toIdx > fromIdx) {
+                    direct.push({
+                        route: dir.name,
+                        id: dir.id,
+                        chalo_route_id: dir.chalo_route_id,
+                        service_type: dir.service_type,
+                        service_category: dir.service_category,
+                        is_airport: dir.is_airport,
+                        from_stop: dir.stops[fromIdx].name,
+                        from_stop_id: dir.stops[fromIdx].stop_id || '',
+                        to_stop: dir.stops[toIdx].name,
+                        to_stop_id: dir.stops[toIdx].stop_id || '',
+                        stops_between: toIdx - fromIdx,
+                        direction: dir.direction,
+                        first_stop: dir.first_stop,
+                        last_stop: dir.last_stop,
+                    });
+                    break;
+                }
+            }
+        });
+
+        direct.sort((a, b) => a.stops_between - b.stops_between);
+        return {
+            from: { name: fromStop.name, name_kn: fromStop.name_kn ?? null, stop_ids: Array.from(fromSet) },
+            to: { name: toStop.name, name_kn: toStop.name_kn ?? null, stop_ids: Array.from(toSet) },
+            direct_count: direct.length,
+            direct,
+            transfers: [],
+        };
+    }
 }
 
 /**

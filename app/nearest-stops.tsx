@@ -6,6 +6,7 @@ import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import * as Linking from 'expo-linking';
 import { getNearbyStopsAPI } from '../utils/api';
+import { useLanguage, fontForText } from '../utils/preferences';
 import type { Stop } from '../types/database';
 
 // Only import native Slider on non-web
@@ -35,6 +36,7 @@ export default function NearestStopsScreen() {
     const { width } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const router = useRouter();
+    const { stopPrimaryName, t, font, lang } = useLanguage();
 
     const [radiusKm, setRadiusKm] = useState(DEFAULT_KM);
     const [loading, setLoading] = useState(false);
@@ -145,7 +147,9 @@ export default function NearestStopsScreen() {
             }}
         >
             <View style={styles.stopInfo}>
-                <Text style={styles.stopName}>{item.stop.name}</Text>
+                <Text style={[styles.stopName, { fontFamily: fontForText(stopPrimaryName(item.stop.name, item.stop.name_kn), 'semibold') }]}>
+                    {stopPrimaryName(item.stop.name, item.stop.name_kn)}
+                </Text>
                 <Text style={styles.stopDistance}>
                     {formatDistance(item.distanceMeters)}
                     {item.stop.route_count > 0 ? ` • ${item.stop.route_count} route${item.stop.route_count !== 1 ? 's' : ''}` : ''}
@@ -185,9 +189,9 @@ export default function NearestStopsScreen() {
                             >
                                 <Ionicons name="arrow-back" size={24} color="#1F2937" />
                             </Pressable>
-                            <Text style={[styles.title, { fontSize: titleSize }]}>Nearest Stops</Text>
+                            <Text style={[styles.title, { fontSize: titleSize, fontFamily: font('bold'), lineHeight: lang === 'kn' ? titleSize + 12 : undefined }]}>{t('nearestTitle')}</Text>
                         </View>
-                        <Text style={styles.subtitle}>Find stops around you</Text>
+                        <Text style={[styles.subtitle, { fontFamily: font('regular') }]}>{t('nearestSub')}</Text>
                     </View>
 
                     <View style={[styles.body, { paddingHorizontal: horizontalPadding }]}>

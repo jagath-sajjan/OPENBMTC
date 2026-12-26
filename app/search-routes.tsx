@@ -1,9 +1,11 @@
-import { View, Text, TextInput, StyleSheet, Pressable, FlatList, ActivityIndicator, useWindowDimensions } from 'react-native';
+import { View, Text, TextInput, StyleSheet, Pressable, FlatList, ActivityIndicator, useWindowDimensions, Platform } from 'react-native';
 import { SafeAreaView, Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useState, useEffect, useRef } from 'react';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { searchAll, searchStopsAPI, searchRoutesAPI } from '../utils/api';
+import { addRecentSearch, clearRecentSearches, loadSavedStore, type RecentItem } from '../utils/storage';
+import { useLanguage, fontForText } from '../utils/preferences';
 import type { Stop, Route } from '../types/database';
 import RouteDetailsModal from '../components/RouteDetailsModal';
 
@@ -22,7 +24,14 @@ export default function SearchRoutesScreen() {
     const [error, setError] = useState<string | null>(null);
     const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
     const [modalVisible, setModalVisible] = useState(false);
+    const [recents, setRecents] = useState<RecentItem[]>([]);
+    const [serviceFilter, setServiceFilter] = useState<'ALL' | 'Ordinary' | 'Vajra' | 'Vayu Vajra'>('ALL');
     const requestIdRef = useRef(0);
+    const { stopPrimaryName, stopSecondaryName, t, font, lang } = useLanguage();
+
+    useEffect(() => {
+        loadSavedStore().then((s) => setRecents(s.recents));
+    }, []);
 
     const isSmallPhone = width < 375;
     const isTablet = width >= 768;
@@ -90,6 +99,12 @@ export default function SearchRoutesScreen() {
                 pressed && styles.resultCardPressed
             ]}
             onPress={() => {
+                void addRecentSearch({
+                    kind: 'stop',
+                    id: item.chalo_stop_id || item.id || item._id,
+                    name: item.name,
+                    sub: `${item.route_count} route${item.route_count !== 1 ? 's' : ''}`,
+                }).then(() => loadSavedStore().then((s) => setRecents(s.recents)));
                 router.push({
                     pathname: '/stop-details',
                     params: {
@@ -103,10 +118,20 @@ export default function SearchRoutesScreen() {
                 <Ionicons name="location" size={20} color="#1F2937" />
             </View>
             <View style={styles.resultContent}>
-                <Text style={styles.resultTitle}>{item.name}</Text>
-                <Text style={styles.resultSubtitle} numberOfLines={1}>
+                <Text style={[styles.resultTitle, { fontFamily: fontForText(stopPrimaryName(item.name, item.name_kn), 'semibold') }]}>
+                    {stopPrimaryName(item.name, item.name_kn)}
+                </Text>
+                <Text
+                    style={[
+                        styles.resultSubtitle,
+                        { fontFamily: fontForText(stopSecondaryName(item.name, item.name_kn), 'regular') },
+                    ]}
+                    numberOfLines={1}
+                >
                     {item.route_count} route{item.route_count !== 1 ? 's' : ''}
-                    {item.name_kn ? ` • ${item.name_kn}` : ''}
+                    {stopSecondaryName(item.name, item.name_kn)
+                        ? ` • ${stopSecondaryName(item.name, item.name_kn)}`
+                        : ''}
                 </Text>
             </View>
             <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
@@ -120,6 +145,12 @@ export default function SearchRoutesScreen() {
                 pressed && styles.resultCardPressed
             ]}
             onPress={() => {
+                void addRecentSearch({
+                    kind: 'route',
+                    id: item.name,
+                    name: item.name,
+                    sub: item.full_name,
+                }).then(() => loadSavedStore().then((s) => setRecents(s.recents)));
                 setSelectedRouteId(item.name);
                 setModalVisible(true);
             }}
@@ -147,11 +178,21 @@ export default function SearchRoutesScreen() {
 
     const showRoutes = searchMode !== 'stops';
     const showStops = searchMode !== 'routes';
-    const headerTitle = searchMode === 'stops' ? 'Search Stops' : searchMode === 'routes' ? 'Search Routes' : 'Search';
+    const filteredRoutes = serviceFilter === 'ALL'
+        ? routes
+        : routes.filter((r) => {
+            const types = r.service_types && r.service_types.length > 0
+                ? r.service_types
+                : [r.service_type || 'Ordinary'];
+            if (serviceFilter === 'Vajra') return types.some((st) => /vajra/i.test(st) && !/vayu/i.test(st));
+            if (serviceFilter === 'Vayu Vajra') return types.some((st) => /vayu/i.test(st)) || Boolean(r.is_airport);
+            return types.some((st) => /ordinary/i.test(st));
+        });
+    const headerTitle = searchMode === 'stops' ? t('searchStops') : searchMode === 'routes' ? t('searchRoutes').replace('\n', ' ') : 'Search';
     const headerSubtitle = searchMode === 'stops'
-        ? 'Find bus stops'
+        ? t('findStopsSub')
         : searchMode === 'routes'
-            ? 'Find bus routes'
+            ? t('findRoutesSub')
             : 'Find routes and stops';
     const inputPlaceholder = searchMode === 'stops'
         ? 'Search for stops...'
@@ -168,7 +209,10 @@ export default function SearchRoutesScreen() {
         : searchMode === 'routes'
             ? 'Try searching for a route number'
             : 'Try searching for a route number or stop name';
-    const isEmpty = (showRoutes ? routes.length === 0 : true) && (showStops ? stops.length === 0 : true);
+    const isEmpty = (showRoutes ? filteredRoutes.length === 0 : true) && (showStops ? stops.length === 0 : true);
+    const filteredRecents = recents.filter((r) =>
+        searchMode === 'stops' ? r.kind === 'stop' : searchMode === 'routes' ? r.kind === 'route' : true
+    );
 
     return (
         <View style={styles.container}>
@@ -190,9 +234,9 @@ export default function SearchRoutesScreen() {
                             >
                                 <Ionicons name="arrow-back" size={24} color="#1F2937" />
                             </Pressable>
-                            <Text style={[styles.title, { fontSize: titleSize }]}>{headerTitle}</Text>
+                            <Text style={[styles.title, { fontSize: titleSize, fontFamily: font('bold'), lineHeight: lang === 'kn' ? titleSize + 12 : undefined }]}>{headerTitle}</Text>
                         </View>
-                        <Text style={styles.subtitle}>{headerSubtitle}</Text>
+                        <Text style={[styles.subtitle, { fontFamily: font('regular') }]}>{headerSubtitle}</Text>
                     </View>
 
                     {/* Search Input */}
@@ -218,6 +262,33 @@ export default function SearchRoutesScreen() {
                                 </Pressable>
                             )}
                         </View>
+
+                        {showRoutes && (
+                            <View style={styles.filterRow}>
+                                {(['ALL', 'Ordinary', 'Vajra', 'Vayu Vajra'] as const).map((opt) => {
+                                    const active = serviceFilter === opt;
+                                    const label =
+                                        opt === 'ALL'
+                                            ? t('all')
+                                            : opt === 'Ordinary'
+                                                ? t('ordinary')
+                                                : opt === 'Vajra'
+                                                    ? t('vajra')
+                                                    : t('airport');
+                                    return (
+                                        <Pressable
+                                            key={opt}
+                                            style={[styles.filterChip, active && styles.filterChipActive]}
+                                            onPress={() => setServiceFilter(opt)}
+                                        >
+                                            <Text style={[styles.filterChipText, { fontFamily: font('semibold') }, active && styles.filterChipTextActive]}>
+                                                {label}
+                                            </Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </View>
+                        )}
                     </View>
 
                     {/* Results */}
@@ -243,10 +314,10 @@ export default function SearchRoutesScreen() {
                                 ListHeaderComponent={
                                     <>
                                         {/* Routes Section */}
-                                        {showRoutes && routes.length > 0 && (
+                                        {showRoutes && filteredRoutes.length > 0 && (
                                             <>
-                                                {renderSectionHeader('Routes', routes.length)}
-                                                {routes.map((route, idx) => (
+                                                {renderSectionHeader(t('routes'), filteredRoutes.length)}
+                                                {filteredRoutes.map((route, idx) => (
                                                     <View key={`${route._id || route.name}-${idx}`}>
                                                         {renderRouteItem({ item: route })}
                                                     </View>
@@ -282,13 +353,77 @@ export default function SearchRoutesScreen() {
                         )}
 
                         {!loading && !error && searchQuery.trim().length < 1 && (
-                            <View style={styles.emptyContainer}>
-                                <Ionicons name="search-outline" size={64} color="#D1D5DB" />
-                                <Text style={styles.emptyText}>Start searching</Text>
-                                <Text style={styles.emptySubtext}>
-                                    Enter a route number or stop name
-                                </Text>
-                            </View>
+                            filteredRecents.length > 0 ? (
+                                <FlatList
+                                    data={filteredRecents}
+                                    keyExtractor={(item) => `${item.kind}-${item.name}`}
+                                    showsVerticalScrollIndicator={false}
+                                    ListHeaderComponent={
+                                        <View style={styles.sectionHeader}>
+                                            <Text style={styles.sectionTitle}>Recent</Text>
+                                            <Pressable
+                                                onPress={async () => {
+                                                    await clearRecentSearches();
+                                                    setRecents([]);
+                                                }}
+                                            >
+                                                <Text style={styles.sectionCount}>Clear</Text>
+                                            </Pressable>
+                                        </View>
+                                    }
+                                    renderItem={({ item }) => (
+                                        <Pressable
+                                            style={({ pressed }) => [
+                                                styles.resultCard,
+                                                pressed && styles.resultCardPressed,
+                                            ]}
+                                            onPress={() => {
+                                                if (item.kind === 'stop') {
+                                                    router.push({
+                                                        pathname: '/stop-details',
+                                                        params: { id: item.id, name: item.name },
+                                                    });
+                                                } else {
+                                                    setSelectedRouteId(item.name);
+                                                    setModalVisible(true);
+                                                }
+                                            }}
+                                        >
+                                            <View
+                                                style={[
+                                                    styles.resultIcon,
+                                                    { backgroundColor: item.kind === 'stop' ? '#A8E5BC' : '#FFA776' },
+                                                ]}
+                                            >
+                                                <Ionicons
+                                                    name={item.kind === 'stop' ? 'time-outline' : 'bus'}
+                                                    size={20}
+                                                    color="#1F2937"
+                                                />
+                                            </View>
+                                            <View style={styles.resultContent}>
+                                                <Text style={styles.resultTitle} numberOfLines={1}>
+                                                    {item.name}
+                                                </Text>
+                                                {item.sub ? (
+                                                    <Text style={styles.resultSubtitle} numberOfLines={1}>
+                                                        {item.sub}
+                                                    </Text>
+                                                ) : null}
+                                            </View>
+                                            <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
+                                        </Pressable>
+                                    )}
+                                />
+                            ) : (
+                                <View style={styles.emptyContainer}>
+                                    <Ionicons name="search-outline" size={64} color="#D1D5DB" />
+                                    <Text style={styles.emptyText}>Start searching</Text>
+                                    <Text style={styles.emptySubtext}>
+                                        Enter a route number or stop name
+                                    </Text>
+                                </View>
+                            )
                         )}
                     </View>
                 </View>
@@ -380,20 +515,54 @@ const styles = StyleSheet.create({
         borderRadius: 16,
         borderWidth: 2.5,
         borderColor: '#2D3748',
-        paddingHorizontal: 16,
+        paddingHorizontal: 14,
         height: 56,
+        gap: 10,
+        overflow: 'hidden',
     },
     searchIcon: {
-        marginRight: 12,
+        flexShrink: 0,
     },
     searchInput: {
         flex: 1,
+        minWidth: 0,
+        height: '100%',
         fontSize: 16,
         color: '#1F2937',
         fontFamily: 'Poppins_400Regular',
+        ...(Platform.OS === 'web' ? ({ outlineStyle: 'none', outlineWidth: 0 } as any) : null),
     },
     clearButton: {
-        padding: 4,
+        width: 28,
+        height: 28,
+        flexShrink: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    filterRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+        marginTop: 10,
+    },
+    filterChip: {
+        paddingHorizontal: 11,
+        paddingVertical: 5,
+        borderRadius: 9,
+        borderWidth: 2,
+        borderColor: '#2D3748',
+        backgroundColor: '#FAF8F5',
+    },
+    filterChipActive: {
+        backgroundColor: '#FFA776',
+    },
+    filterChipText: {
+        fontSize: 12,
+        fontFamily: 'Poppins_600SemiBold',
+        color: '#1F2937',
+    },
+    filterChipTextActive: {
+        color: '#1F2937',
     },
     resultsContainer: {
         flex: 1,

@@ -147,6 +147,39 @@ export interface LiveEtaResponse {
     arrivals: LiveEta[];
 }
 
+export interface RouteLeg {
+    route: string;
+    id: string;
+    chalo_route_id: string;
+    service_type: string;
+    service_category: string;
+    is_airport: boolean;
+    from_stop: string;
+    from_stop_id: string;
+    to_stop: string;
+    to_stop_id: string;
+    stops_between: number;
+    direction: string;
+    first_stop: string;
+    last_stop: string;
+}
+
+export interface TransferOption {
+    via_stop: string;
+    via_stop_kn: string | null;
+    total_stops: number;
+    leg1: RouteLeg;
+    leg2: RouteLeg;
+}
+
+export interface BetweenStopsResponse {
+    from: { name: string; name_kn: string | null; stop_ids: string[] };
+    to: { name: string; name_kn: string | null; stop_ids: string[] };
+    direct_count: number;
+    direct: RouteLeg[];
+    transfers: TransferOption[];
+}
+
 // API Response Types
 
 export interface SearchStopsResponse {

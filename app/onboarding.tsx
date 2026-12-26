@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet, Pressable, useWindowDimensions, Animated } from 'react-native';
+import { View, Text, StyleSheet, Pressable, useWindowDimensions, Animated, ScrollView } from 'react-native';
 import { SafeAreaView, Edge } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useState, useRef, useEffect } from 'react';
@@ -40,7 +40,13 @@ export default function OnboardingScreen() {
 
     const requestLocationPermission = async () => {
         const { status } = await Location.requestForegroundPermissionsAsync();
-        setLocationPermission(status === 'granted');
+        const granted = status === 'granted';
+        setLocationPermission(granted);
+        if (granted) {
+            setTimeout(() => {
+                void completeOnboarding();
+            }, 600);
+        }
     };
 
     const completeOnboarding = async () => {
@@ -81,7 +87,12 @@ export default function OnboardingScreen() {
             <View style={[styles.floatingShape, styles.shape3]} />
 
             <SafeAreaView edges={['top', 'bottom'] as Edge[]} style={styles.safeArea}>
-                <Animated.View style={[styles.content, { opacity: fadeAnim, paddingHorizontal: horizontalPadding }]}>
+                <ScrollView
+                    style={styles.scroll}
+                    contentContainerStyle={[styles.scrollContent, { paddingHorizontal: horizontalPadding }]}
+                    showsVerticalScrollIndicator={false}
+                >
+                <Animated.View style={[styles.content, { opacity: fadeAnim }]}>
                     {currentSlide === 0 ? (
                         // Slide 1: Welcome
                         <View style={styles.slideContainer}>
@@ -137,16 +148,38 @@ export default function OnboardingScreen() {
                                 )}
                             </View>
 
-                            {locationPermission !== true && (
+                            {locationPermission !== true ? (
+                                <View style={styles.permissionActions}>
+                                    <Pressable
+                                        style={({ pressed }) => [
+                                            styles.permissionButton,
+                                            pressed && styles.buttonPressed
+                                        ]}
+                                        onPress={requestLocationPermission}
+                                    >
+                                        <Ionicons name="location-outline" size={24} color="#FAF8F5" />
+                                        <Text style={styles.permissionButtonText}>Allow Location Access</Text>
+                                    </Pressable>
+
+                                    <Pressable
+                                        style={({ pressed }) => [
+                                            styles.skipButton,
+                                            pressed && styles.buttonPressed
+                                        ]}
+                                        onPress={handleSkip}
+                                    >
+                                        <Text style={styles.skipButtonText}>Skip</Text>
+                                    </Pressable>
+                                </View>
+                            ) : (
                                 <Pressable
                                     style={({ pressed }) => [
-                                        styles.permissionButton,
+                                        styles.skipButton,
                                         pressed && styles.buttonPressed
                                     ]}
-                                    onPress={requestLocationPermission}
+                                    onPress={completeOnboarding}
                                 >
-                                    <Ionicons name="location-outline" size={24} color="#FAF8F5" />
-                                    <Text style={styles.permissionButtonText}>Allow Location Access</Text>
+                                    <Text style={styles.skipButtonText}>Continue</Text>
                                 </Pressable>
                             )}
 
@@ -157,14 +190,14 @@ export default function OnboardingScreen() {
                         </View>
                     )}
                 </Animated.View>
+                </ScrollView>
 
                 {/* Bottom Navigation */}
-                <View style={[
-                    styles.bottomNav,
-                    { paddingHorizontal: horizontalPadding },
-                    currentSlide === 1 && styles.bottomNavCentered
-                ]}>
-                    {currentSlide === 0 && (
+                {currentSlide === 0 && (
+                    <View style={[
+                        styles.bottomNav,
+                        { paddingHorizontal: horizontalPadding },
+                    ]}>
                         <Pressable
                             style={({ pressed }) => [
                                 styles.skipButton,
@@ -174,40 +207,21 @@ export default function OnboardingScreen() {
                         >
                             <Text style={styles.skipButtonText}>Skip</Text>
                         </Pressable>
-                    )}
 
-                    {currentSlide === 1 && (
                         <Pressable
                             style={({ pressed }) => [
-                                styles.notNowButton,
-                                pressed && styles.buttonPressed
+                                styles.nextButton,
+                                pressed && styles.buttonPressed,
+                                { marginLeft: 'auto' }
                             ]}
-                            onPress={handleSkip}
+                            onPress={goToNextSlide}
                         >
-                            <Text style={styles.notNowText}>Not Now</Text>
-                        </Pressable>
-                    )}
-
-                    <Pressable
-                        style={({ pressed }) => [
-                            styles.nextButton,
-                            pressed && styles.buttonPressed,
-                            currentSlide === 0 && { marginLeft: 'auto' }
-                        ]}
-                        onPress={goToNextSlide}
-                    >
-                        {currentSlide === 0 ? (
                             <View style={styles.circleButton}>
                                 <Ionicons name="arrow-forward" size={28} color="#FAF8F5" />
                             </View>
-                        ) : (
-                            <View style={styles.getStartedButton}>
-                                <Text style={styles.getStartedText}>Get Started</Text>
-                                <Ionicons name="arrow-forward" size={20} color="#FAF8F5" />
-                            </View>
-                        )}
-                    </Pressable>
-                </View>
+                        </Pressable>
+                    </View>
+                )}
             </SafeAreaView>
         </View>
     );
@@ -221,15 +235,21 @@ const styles = StyleSheet.create({
     safeArea: {
         flex: 1,
     },
-    content: {
+    scroll: {
         flex: 1,
+    },
+    scrollContent: {
+        flexGrow: 1,
+        justifyContent: 'center',
+        paddingVertical: 16,
+    },
+    content: {
         justifyContent: 'center',
     },
     slideContainer: {
-        flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
-        gap: 32,
+        gap: 24,
     },
     iconCircle: {
         width: 160,
@@ -301,6 +321,11 @@ const styles = StyleSheet.create({
         fontFamily: 'Poppins_500Medium',
         lineHeight: 18,
     },
+    permissionActions: {
+        alignItems: 'center',
+        gap: 8,
+        marginTop: 12,
+    },
     permissionButton: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -311,7 +336,6 @@ const styles = StyleSheet.create({
         borderRadius: 20,
         paddingVertical: 18,
         paddingHorizontal: 32,
-        marginTop: 24,
         shadowColor: '#000000',
         shadowOffset: { width: 0, height: 4 },
         shadowOpacity: 0.15,
@@ -349,7 +373,10 @@ const styles = StyleSheet.create({
         paddingTop: 16,
     },
     bottomNavCentered: {
+        flexDirection: 'column',
+        alignItems: 'center',
         justifyContent: 'center',
+        gap: 8,
     },
     skipButton: {
         paddingVertical: 12,
@@ -361,10 +388,8 @@ const styles = StyleSheet.create({
         fontFamily: 'Poppins_600SemiBold',
     },
     notNowButton: {
-        paddingVertical: 12,
+        paddingVertical: 8,
         paddingHorizontal: 24,
-        position: 'absolute',
-        top: -60,
     },
     notNowText: {
         fontSize: 16,

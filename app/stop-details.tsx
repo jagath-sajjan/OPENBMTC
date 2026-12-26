@@ -5,7 +5,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { Stop, LiveEta } from '../types/database';
 import { getStopById, getStopByName, getRouteEndpoints, getLiveEtaAPI, RouteEndpoints } from '../utils/api';
+import {
+    loadSavedStore,
+    makeCommuteKey,
+    toggleSavedCommute,
+    toggleSavedStop,
+} from '../utils/storage';
 import RouteDetailsModal from '../components/RouteDetailsModal';
+import { useLanguage, fontForText } from '../utils/preferences';
 
 type RouteSummary = RouteEndpoints & { error?: boolean };
 
@@ -24,11 +31,15 @@ export default function StopDetailsScreen() {
     const [loadedCount, setLoadedCount] = useState(24);
     const [routeSummaries, setRouteSummaries] = useState<Record<string, RouteSummary>>({});
     const [routeEtas, setRouteEtas] = useState<Record<string, LiveEta[]>>({});
+    const [loadingEtas, setLoadingEtas] = useState(false);
+    const [stopPinned, setStopPinned] = useState(false);
+    const [pinnedCommutes, setPinnedCommutes] = useState<Set<string>>(new Set());
     const [loadingStop, setLoadingStop] = useState(false);
     const [loadingRoutes, setLoadingRoutes] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
     const [modalVisible, setModalVisible] = useState(false);
+    const { stopPrimaryName, stopSecondaryName, t, font, lang } = useLanguage();
 
     const isSmallPhone = width < 375;
     const isTablet = width >= 768;
@@ -84,6 +95,12 @@ export default function StopDetailsScreen() {
         const chaloStopId = stop.chalo_stop_id || stop.stop_ids?.[0] || null;
         const initialRoutes = uniqueRoutes.slice(0, 24);
 
+        loadSavedStore().then((store) => {
+            if (cancelled) return;
+            setStopPinned(store.stops.some((s) => s.name.toLowerCase() === stop.name.toLowerCase()));
+            setPinnedCommutes(new Set(store.commutes.map((c) => c.key)));
+        });
+
         const loadRoutes = async () => {
             const batchSize = 6;
             for (let i = 0; i < initialRoutes.length; i += batchSize) {
@@ -115,26 +132,31 @@ export default function StopDetailsScreen() {
             }
         };
 
-        // Load live ETAs for the first 6 routes serving this stop
+        // Load live ETAs for the first 8 routes serving this stop
         const loadEtas = async () => {
             if (!chaloStopId) return;
-            const topRoutes = uniqueRoutes.slice(0, 6);
-            const results = await Promise.all(
-                topRoutes.map(async routeId => {
-                    try {
-                        const res = await getLiveEtaAPI(chaloStopId, routeId);
-                        return [routeId, res.arrivals || []] as [string, LiveEta[]];
-                    } catch {
-                        return [routeId, []] as [string, LiveEta[]];
-                    }
-                })
-            );
-            if (cancelled) return;
-            const nextEtas: Record<string, LiveEta[]> = {};
-            results.forEach(([routeId, arrivals]) => {
-                if (arrivals.length > 0) nextEtas[routeId] = arrivals;
-            });
-            setRouteEtas(nextEtas);
+            setLoadingEtas(true);
+            try {
+                const topRoutes = uniqueRoutes.slice(0, 8);
+                const results = await Promise.all(
+                    topRoutes.map(async routeId => {
+                        try {
+                            const res = await getLiveEtaAPI(chaloStopId, routeId);
+                            return [routeId, res.arrivals || []] as [string, LiveEta[]];
+                        } catch {
+                            return [routeId, []] as [string, LiveEta[]];
+                        }
+                    })
+                );
+                if (cancelled) return;
+                const nextEtas: Record<string, LiveEta[]> = {};
+                results.forEach(([routeId, arrivals]) => {
+                    if (arrivals.length > 0) nextEtas[routeId] = arrivals;
+                });
+                setRouteEtas(nextEtas);
+            } finally {
+                if (!cancelled) setLoadingEtas(false);
+            }
         };
 
         void loadRoutes();
@@ -173,11 +195,84 @@ export default function StopDetailsScreen() {
         }
     };
 
+    const handleRefreshEtas = async () => {
+        if (!stop || loadingEtas) return;
+        const chaloStopId = stop.chalo_stop_id || stop.stop_ids?.[0] || null;
+        if (!chaloStopId) return;
+        setLoadingEtas(true);
+        try {
+            const topRoutes = routeIds.slice(0, 8);
+            const results = await Promise.all(
+                topRoutes.map(async (routeId) => {
+                    try {
+                        const res = await getLiveEtaAPI(chaloStopId, routeId);
+                        return [routeId, res.arrivals || []] as [string, LiveEta[]];
+                    } catch {
+                        return [routeId, []] as [string, LiveEta[]];
+                    }
+                })
+            );
+            const nextEtas: Record<string, LiveEta[]> = {};
+            results.forEach(([r, arr]) => {
+                if (arr.length > 0) nextEtas[r] = arr;
+            });
+            setRouteEtas(nextEtas);
+        } finally {
+            setLoadingEtas(false);
+        }
+    };
+
+    const handleTogglePinStop = async () => {
+        if (!stop) return;
+        const saved = await toggleSavedStop({
+            id: stop.chalo_stop_id || stop.stop_ids?.[0] || stop.id || stop.name,
+            name: stop.name,
+            name_kn: stop.name_kn ?? null,
+            route_count: routeIds.length,
+        });
+        setStopPinned(saved);
+    };
+
+    const handleTogglePinCommute = async (routeId: string) => {
+        if (!stop) return;
+        const chaloStopId = stop.chalo_stop_id || stop.stop_ids?.[0] || stop.id;
+        if (!chaloStopId) return;
+        const key = makeCommuteKey(chaloStopId, routeId);
+        const nowSaved = await toggleSavedCommute({
+            stopId: chaloStopId,
+            stopName: stop.name,
+            routeId,
+        });
+        setPinnedCommutes((prev) => {
+            const next = new Set(prev);
+            if (nowSaved) next.add(key);
+            else next.delete(key);
+            return next;
+        });
+    };
+
+    // Sort routes with approaching live buses to the top (soonest ETA first)
+    const sortedRouteIds = useMemo(() => {
+        const visible = routeIds.slice(0, loadedCount);
+        return [...visible].sort((a, b) => {
+            const etaA = routeEtas[a]?.[0]?.eta_seconds;
+            const etaB = routeEtas[b]?.[0]?.eta_seconds;
+            const hasA = typeof etaA === 'number';
+            const hasB = typeof etaB === 'number';
+            if (hasA && hasB) return etaA - etaB;
+            if (hasA) return -1;
+            if (hasB) return 1;
+            return 0;
+        });
+    }, [routeIds, loadedCount, routeEtas]);
+
     const renderRouteItem = ({ item }: { item: string }) => {
         const summary = routeSummaries[item];
         const isLoading = !summary;
         const hasError = summary?.error;
         const nextArrival = routeEtas[item]?.[0];
+        const chaloStopId = stop?.chalo_stop_id || stop?.stop_ids?.[0] || stop?.id || '';
+        const isPinned = chaloStopId ? pinnedCommutes.has(makeCommuteKey(chaloStopId, item)) : false;
 
         return (
             <Pressable
@@ -191,11 +286,40 @@ export default function StopDetailsScreen() {
                 }}
             >
                 <View style={styles.routeCardHeader}>
-                    <View style={styles.routeBadge}>
-                        <Ionicons name="bus" size={14} color="#F8FAFC" />
-                        <Text style={styles.routeBadgeText}>{item}</Text>
+                    <View style={styles.routeBadgeGroup}>
+                        <View style={styles.routeBadge}>
+                            <Ionicons name="bus" size={14} color="#F8FAFC" />
+                            <Text style={styles.routeBadgeText}>{item}</Text>
+                        </View>
+                        {nextArrival && (
+                            <View style={styles.liveEtaPill}>
+                                <View style={styles.liveEtaDot} />
+                                <Text style={styles.liveEtaText}>
+                                    {nextArrival.eta_minutes <= 0 ? 'Arriving' : `${nextArrival.eta_minutes} min`}
+                                    {nextArrival.distance_meters !== null
+                                        ? ` · ${nextArrival.distance_meters < 1000 ? `${nextArrival.distance_meters}m` : `${(nextArrival.distance_meters / 1000).toFixed(1)}km`}`
+                                        : ''}
+                                </Text>
+                            </View>
+                        )}
                     </View>
-                    <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
+                    <View style={styles.routeHeaderActions}>
+                        <Pressable
+                            style={styles.pinRouteBtn}
+                            onPress={(e) => {
+                                e.stopPropagation?.();
+                                void handleTogglePinCommute(item);
+                            }}
+                            accessibilityLabel="Pin route at stop"
+                        >
+                            <Ionicons
+                                name={isPinned ? 'star' : 'star-outline'}
+                                size={18}
+                                color={isPinned ? '#F59E0B' : '#9CA3AF'}
+                            />
+                        </Pressable>
+                        <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
+                    </View>
                 </View>
                 {!isLoading && !hasError && summary?.from && summary?.to ? (
                     <View style={styles.endpointList}>
@@ -225,9 +349,6 @@ export default function StopDetailsScreen() {
                     <Text style={styles.routeStops}>
                         {summary.stopCount} stops
                         {summary.serviceType && summary.serviceType !== 'Ordinary' ? ` • ${summary.serviceType}` : ''}
-                        {nextArrival
-                            ? ` • Live: ${nextArrival.eta_minutes <= 0 ? 'Arriving' : `${nextArrival.eta_minutes} min`}${nextArrival.distance_meters !== null ? ` (${nextArrival.distance_meters < 1000 ? `${nextArrival.distance_meters}m` : `${(nextArrival.distance_meters / 1000).toFixed(1)}km`})` : ''}`
-                            : ''}
                     </Text>
                 )}
                 {isLoading && (
@@ -257,9 +378,9 @@ export default function StopDetailsScreen() {
                             >
                                 <Ionicons name="arrow-back" size={24} color="#1F2937" />
                             </Pressable>
-                            <Text style={[styles.title, { fontSize: titleSize }]}>Stop Details</Text>
+                            <Text style={[styles.title, { fontSize: titleSize, fontFamily: font('bold'), lineHeight: lang === 'kn' ? titleSize + 12 : undefined }]}>{t('stopDetailsTitle')}</Text>
                         </View>
-                        <Text style={styles.subtitle}>Routes passing through this stop</Text>
+                        <Text style={[styles.subtitle, { fontFamily: font('regular') }]}>{t('stopDetailsSub')}</Text>
                     </View>
 
                     <View style={[styles.body, { paddingHorizontal: horizontalPadding }]}>
@@ -315,13 +436,56 @@ export default function StopDetailsScreen() {
                                         <Ionicons name="location" size={20} color="#1F2937" />
                                     </View>
                                     <View style={styles.stopCardContent}>
-                                        <Text style={styles.stopName}>{stop.name}</Text>
-                                        <Text style={styles.stopMeta}>
+                                        <Text
+                                            style={[
+                                                styles.stopName,
+                                                {
+                                                    fontFamily: fontForText(stopPrimaryName(stop.name, stop.name_kn), 'semibold'),
+                                                    lineHeight: lang === 'kn' ? 26 : 22,
+                                                },
+                                            ]}
+                                        >
+                                            {stopPrimaryName(stop.name, stop.name_kn)}
+                                        </Text>
+                                        <Text style={[styles.stopMeta, { fontFamily: fontForText(stopSecondaryName(stop.name, stop.name_kn), 'regular') }]}>
                                             {routeIds.length} route{routeIds.length !== 1 ? 's' : ''} pass through this stop
-                                            {stop.name_kn ? `\n${stop.name_kn}` : ''}
+                                            {stopSecondaryName(stop.name, stop.name_kn)
+                                                ? `\n${stopSecondaryName(stop.name, stop.name_kn)}`
+                                                : ''}
                                         </Text>
                                     </View>
+                                    <Pressable
+                                        style={[styles.pinStopBtn, stopPinned && styles.pinStopBtnActive]}
+                                        onPress={() => void handleTogglePinStop()}
+                                        accessibilityLabel="Pin stop"
+                                    >
+                                        <Ionicons
+                                            name={stopPinned ? 'bookmark' : 'bookmark-outline'}
+                                            size={20}
+                                            color="#1F2937"
+                                        />
+                                    </Pressable>
                                 </View>
+
+                                {routeIds.length > 0 && (
+                                    <View style={styles.etaToolbar}>
+                                        <Text style={styles.etaToolbarLabel}>
+                                            {Object.keys(routeEtas).length > 0
+                                                ? `${Object.keys(routeEtas).length} live shown first`
+                                                : 'Routes'}
+                                        </Text>
+                                        <Pressable
+                                            style={({ pressed }) => [styles.refreshEtaBtn, pressed && styles.routeCardPressed]}
+                                            onPress={() => void handleRefreshEtas()}
+                                            disabled={loadingEtas}
+                                        >
+                                            <Ionicons name="refresh" size={14} color="#1F2937" />
+                                            <Text style={styles.refreshEtaText}>
+                                                {loadingEtas ? 'Checking…' : 'Refresh ETAs'}
+                                            </Text>
+                                        </Pressable>
+                                    </View>
+                                )}
 
                                 {loadingRoutes && routeIds.length === 0 && (
                                     <View style={styles.loadingContainer}>
@@ -332,7 +496,7 @@ export default function StopDetailsScreen() {
 
                                 {routeIds.length > 0 && (
                                     <FlatList
-                                        data={routeIds.slice(0, loadedCount)}
+                                        data={sortedRouteIds}
                                         keyExtractor={(item) => item}
                                         renderItem={renderRouteItem}
                                         showsVerticalScrollIndicator={false}
@@ -360,6 +524,7 @@ export default function StopDetailsScreen() {
                 <RouteDetailsModal
                     visible={modalVisible}
                     routeId={selectedRouteId}
+                    highlightStopName={stop?.name}
                     onClose={() => setModalVisible(false)}
                 />
             )}
@@ -620,5 +785,83 @@ const styles = StyleSheet.create({
         fontSize: 14,
         fontFamily: 'Poppins_600SemiBold',
         color: '#1F2937',
+    },
+    pinStopBtn: {
+        width: 40,
+        height: 40,
+        borderRadius: 12,
+        borderWidth: 2,
+        borderColor: '#2D3748',
+        backgroundColor: '#FFFFFF',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginLeft: 8,
+    },
+    pinStopBtnActive: {
+        backgroundColor: '#FFE89A',
+    },
+    etaToolbar: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 10,
+    },
+    etaToolbarLabel: {
+        fontSize: 12.5,
+        fontFamily: 'Poppins_600SemiBold',
+        color: '#4B5563',
+    },
+    refreshEtaBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 10,
+        borderWidth: 2,
+        borderColor: '#2D3748',
+        backgroundColor: '#FAF8F5',
+    },
+    refreshEtaText: {
+        fontSize: 12,
+        fontFamily: 'Poppins_600SemiBold',
+        color: '#1F2937',
+    },
+    routeBadgeGroup: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        flexWrap: 'wrap',
+        flex: 1,
+    },
+    routeHeaderActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    pinRouteBtn: {
+        padding: 4,
+    },
+    liveEtaPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        backgroundColor: '#ECFDF5',
+        borderWidth: 1.5,
+        borderColor: '#10B981',
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 999,
+    },
+    liveEtaDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: '#10B981',
+    },
+    liveEtaText: {
+        fontSize: 11,
+        fontFamily: 'Poppins_600SemiBold',
+        color: '#065F46',
     },
 });

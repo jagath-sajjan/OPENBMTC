@@ -2,10 +2,15 @@ import { View, Text, StyleSheet, useWindowDimensions, ScrollView, Pressable, Lin
 import { SafeAreaView, Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
+import { useLanguage } from '../../utils/preferences';
+
+const APP_VERSION = Constants.expoConfig?.version ?? '2.0.0';
 
 export default function SettingsScreen() {
     const { width } = useWindowDimensions();
     const insets = useSafeAreaInsets();
+    const { lang, setLang, t, font } = useLanguage();
 
     const isSmallPhone = width < 375;
     const isTablet = width >= 768;
@@ -48,11 +53,36 @@ export default function SettingsScreen() {
                     showsVerticalScrollIndicator={false}
                 >
                     <View style={[styles.header, { paddingHorizontal: horizontalPadding }]}>
-                        <Text style={[styles.title, { fontSize: titleSize }]}>Settings</Text>
-                        <Text style={styles.subtitle}>Customize your experience</Text>
+                        <Text style={[styles.title, { fontSize: titleSize, fontFamily: font('bold'), lineHeight: lang === 'kn' ? titleSize + 12 : undefined }]}>{t('settingsTitle')}</Text>
+                        <Text style={[styles.subtitle, { fontFamily: font('regular') }]}>{t('settingsSub')}</Text>
                     </View>
 
                     <View style={[styles.content, { paddingHorizontal: horizontalPadding }]}>
+                        {/* Language Toggle Card */}
+                        <View style={styles.settingCard}>
+                            <View style={[styles.iconContainer, { backgroundColor: '#FFE89A' }]}>
+                                <Ionicons name="language" size={24} color="#1F2937" />
+                            </View>
+                            <View style={styles.settingContent}>
+                                <Text style={[styles.settingTitle, { fontFamily: font('semibold') }]}>{t('languageTitle')}</Text>
+                                <Text style={[styles.settingDescription, { fontFamily: font('regular') }]}>{t('languageSub')}</Text>
+                            </View>
+                            <View style={styles.langToggle}>
+                                <Pressable
+                                    style={[styles.langOption, lang === 'en' && styles.langOptionActive]}
+                                    onPress={() => setLang('en')}
+                                >
+                                    <Text style={[styles.langText, lang === 'en' && styles.langTextActive]}>EN</Text>
+                                </Pressable>
+                                <Pressable
+                                    style={[styles.langOption, lang === 'kn' && styles.langOptionActive]}
+                                    onPress={() => setLang('kn')}
+                                >
+                                    <Text style={[styles.langText, { fontFamily: 'NotoSansKannada_600SemiBold' }, lang === 'kn' && styles.langTextActive]}>ಕನ್ನಡ</Text>
+                                </Pressable>
+                            </View>
+                        </View>
+
                         {/* App Version Card */}
                         <View style={styles.settingCard}>
                             <View style={[styles.iconContainer, { backgroundColor: '#C7ADEB' }]}>
@@ -60,7 +90,7 @@ export default function SettingsScreen() {
                             </View>
                             <View style={styles.settingContent}>
                                 <Text style={styles.settingTitle}>App Version</Text>
-                                <Text style={styles.settingDescription}>Alpha 0.1.0v</Text>
+                                <Text style={styles.settingDescription}>v{APP_VERSION}</Text>
                             </View>
                         </View>
 
@@ -293,5 +323,28 @@ const styles = StyleSheet.create({
     creditHeart: {
         fontSize: 12,
         color: '#EF4444',
+    },
+    langToggle: {
+        flexDirection: 'row',
+        borderRadius: 10,
+        borderWidth: 2,
+        borderColor: '#2D3748',
+        backgroundColor: '#FFFFFF',
+        overflow: 'hidden',
+    },
+    langOption: {
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+    },
+    langOptionActive: {
+        backgroundColor: '#2D3748',
+    },
+    langText: {
+        fontSize: 12,
+        fontFamily: 'Poppins_600SemiBold',
+        color: '#1F2937',
+    },
+    langTextActive: {
+        color: '#FAF8F5',
     },
 });

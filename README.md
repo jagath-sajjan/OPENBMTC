@@ -37,7 +37,7 @@ Stops and route endpoints are cached in `AsyncStorage` for 24 hours to reduce ne
 
 If you want to use your own backend, update `API_BASE_URL` in `utils/api.ts`.
 
-Maps by: [https://transitrouter.pages.dev/](https://transitrouter.pages.dev/)
+Maps powered by [OpenFreeMap](https://openfreemap.org/) + MapLibre GL with live routes, stops, and vehicles from `bapi.jagath.work`.
 
 ## Tech Stack
 

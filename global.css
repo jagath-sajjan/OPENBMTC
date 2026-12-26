@@ -1,3 +1,37 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+html,
+body,
+#root {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+input:focus,
+input:focus-visible,
+textarea:focus,
+textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.openbmtc-focusable:focus-visible {
+  outline: 2.5px solid #2D3748;
+  outline-offset: 2px;
+}
+
+.openbmtc-search-wrap:focus-within {
+  box-shadow: 0 0 0 2.5px #2D3748;
+}
+
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[role="link"]:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  outline: 2.5px solid #2D3748;
+  outline-offset: 2px;
+}

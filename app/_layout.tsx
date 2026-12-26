@@ -1,8 +1,15 @@
 import { Stack, useRouter } from 'expo-router';
 import { useFonts, Poppins_400Regular, Poppins_500Medium, Poppins_600SemiBold, Poppins_700Bold } from '@expo-google-fonts/poppins';
+import {
+  NotoSansKannada_400Regular,
+  NotoSansKannada_500Medium,
+  NotoSansKannada_600SemiBold,
+  NotoSansKannada_700Bold,
+} from '@expo-google-fonts/noto-sans-kannada';
 import { useEffect, useState, useRef } from 'react';
 import * as SplashScreen from 'expo-splash-screen';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { LanguageProvider } from '../utils/preferences';
 import '../global.css';
 
 SplashScreen.preventAutoHideAsync();
@@ -13,6 +20,10 @@ export default function RootLayout() {
     Poppins_500Medium,
     Poppins_600SemiBold,
     Poppins_700Bold,
+    NotoSansKannada_400Regular,
+    NotoSansKannada_500Medium,
+    NotoSansKannada_600SemiBold,
+    NotoSansKannada_700Bold,
   });
   const [onboardingCompleted, setOnboardingCompleted] = useState<boolean | null>(null);
   const router = useRouter();
@@ -58,9 +69,11 @@ export default function RootLayout() {
   }
 
   return (
-    <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Screen name="onboarding" options={{ animation: 'none' }} />
-      <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
-    </Stack>
+    <LanguageProvider>
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="onboarding" options={{ animation: 'none' }} />
+        <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
+      </Stack>
+    </LanguageProvider>
   );
 }
