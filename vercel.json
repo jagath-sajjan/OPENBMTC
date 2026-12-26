@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://open-bmtc-api.vercel.app/api/:path*"
+      "destination": "https://bapi.jagath.work/api/:path*"
     },
     {
       "source": "/:path*",

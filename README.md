@@ -24,10 +24,13 @@ OpenBMTC is a React Native (Expo) app for exploring BMTC bus routes and stops in
 
 The mobile app uses a hosted API by default (this repository does not include API routes).
 
-- Base URL: [https://open-bmtc-api.vercel.app/api](https://open-bmtc-api.vercel.app/api)
+- Base URL: [https://bapi.jagath.work/api](https://bapi.jagath.work/api)
 - Endpoints used in the app:
-  - `/bmtc/stops` for the full stop list
-  - `/bmtc/aggregated?routeId=...` for route details and route search
+  - `/bmtc/search?q=...` for fast unified route and stop search (English + Kannada)
+  - `/bmtc/nearby?lat=...&lng=...&radius=...` for indexed nearest stops
+  - `/bmtc/routes?routeId=...&includeStops=1` for ordered route stop sequences and directions
+  - `/bmtc/live?routeId=...` and `/bmtc/eta?stopId=...&routeId=...` for real-time bus positions and ETAs
+  - `/bmtc/aggregated` and `/bmtc/stops` for stop lookup and route lists
   - `/health` and `/meta` for service status
 
 Stops and route endpoints are cached in `AsyncStorage` for 24 hours to reduce network calls and improve startup speed.

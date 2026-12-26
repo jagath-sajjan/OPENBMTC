@@ -1,7 +1,8 @@
 import { View, Text, StyleSheet, Pressable, Modal, ScrollView, useWindowDimensions, ActivityIndicator, TouchableWithoutFeedback, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useState, useEffect } from 'react';
-import { getRouteDetailsAPI } from '../utils/api';
+import { getRouteDetailsAPI, getLiveVehiclesAPI } from '../utils/api';
+import type { RouteDetailsResult, LiveVehicle } from '../types/database';
 
 // Only import BlurView on native
 let BlurView: any = null;
@@ -17,21 +18,59 @@ interface RouteDetailsModalProps {
 
 export default function RouteDetailsModal({ visible, routeId, onClose }: RouteDetailsModalProps) {
     const { width } = useWindowDimensions();
-    const [routeData, setRouteData] = useState<any>(null);
+    const [routeData, setRouteData] = useState<RouteDetailsResult | null>(null);
+    const [directionIdx, setDirectionIdx] = useState(0);
+    const [liveVehicles, setLiveVehicles] = useState<LiveVehicle[]>([]);
     const [loading, setLoading] = useState(false);
-
-    const isSmallPhone = width < 375;
-    const isTablet = width >= 768;
+    const [loadingLive, setLoadingLive] = useState(false);
 
     useEffect(() => {
-        if (visible && routeId) {
-            loadRouteDetails();
-        }
+        if (!visible || !routeId) return;
+        let cancelled = false;
+
+        const loadRouteDetails = async () => {
+            setLoading(true);
+            setRouteData(null);
+            setDirectionIdx(0);
+            try {
+                const data = await getRouteDetailsAPI(routeId);
+                if (!cancelled) setRouteData(data);
+            } catch (error) {
+                console.error('Error loading route details:', error);
+            } finally {
+                if (!cancelled) setLoading(false);
+            }
+        };
+
+        const loadLive = async () => {
+            setLoadingLive(true);
+            try {
+                const res = await getLiveVehiclesAPI(routeId);
+                if (!cancelled) setLiveVehicles(res.vehicles || []);
+            } catch {
+                if (!cancelled) setLiveVehicles([]);
+            } finally {
+                if (!cancelled) setLoadingLive(false);
+            }
+        };
+
+        void loadRouteDetails();
+        void loadLive();
+
+        const liveTimer = setInterval(() => {
+            void loadLive();
+        }, 12000);
+
+        return () => {
+            cancelled = true;
+            clearInterval(liveTimer);
+        };
     }, [visible, routeId]);
 
     const loadRouteDetails = async () => {
         setLoading(true);
         setRouteData(null);
+        setDirectionIdx(0);
         try {
             const data = await getRouteDetailsAPI(routeId);
             setRouteData(data);
@@ -44,46 +83,14 @@ export default function RouteDetailsModal({ visible, routeId, onClose }: RouteDe
 
     if (!visible) return null;
 
-    const stops = routeData?.features || [];
-    const isFallback = routeData?.meta?.fallback;
-
-    // Group stops by direction to avoid zigzag (mixing UP and DOWN routes)
-    const stopsByDirection: Record<string, any[]> = {};
-    stops.forEach((stop: any) => {
-        const dir = stop.properties?.direction_id || stop.properties?.direction || '0';
-        if (!stopsByDirection[dir]) {
-            stopsByDirection[dir] = [];
-        }
-        stopsByDirection[dir].push(stop);
-    });
-
-    // Find the direction with the most stops
-    let maxStops = 0;
-    let selectedDirection = Object.keys(stopsByDirection)[0];
-
-    Object.keys(stopsByDirection).forEach(dir => {
-        if (stopsByDirection[dir].length > maxStops) {
-            maxStops = stopsByDirection[dir].length;
-            selectedDirection = dir;
-        }
-    });
-
-    const targetStops = stopsByDirection[selectedDirection] || stops;
-
-    // Sort stops by sequence
-    const sortedStops = [...targetStops].sort((a, b) => {
-        const seqA = a.properties?.stop_sequence || 0;
-        const seqB = b.properties?.stop_sequence || 0;
-        return seqA - seqB;
-    });
-
+    const directions = routeData?.directions || [];
+    const activeDirection = directions[directionIdx] || directions[0];
+    const sortedStops = activeDirection?.stops || [];
     const stopCount = sortedStops.length;
-    const firstStop = sortedStops[0]?.properties?.name || '';
-    const lastStop = sortedStops[stopCount - 1]?.properties?.name || '';
-
-    // Check if it's a circular route (first and last stop are the same or very close)
-    const isCircular = firstStop === lastStop ||
-        (sortedStops.length > 2 && sortedStops[0]?.properties?.name === sortedStops[stopCount - 1]?.properties?.name);
+    const firstStop = activeDirection?.first_stop || sortedStops[0]?.name || '';
+    const lastStop = activeDirection?.last_stop || sortedStops[stopCount - 1]?.name || '';
+    const isCircular = firstStop !== '' && firstStop === lastStop;
+    const hasMultipleDirs = directions.length > 1;
 
     const modalContent = (
         <>
@@ -112,34 +119,52 @@ export default function RouteDetailsModal({ visible, routeId, onClose }: RouteDe
             )}
 
             {/* Content */}
-            {!loading && routeData && stops.length > 0 && (
+            {!loading && activeDirection && sortedStops.length > 0 && (
                 <>
                     {/* Route Title */}
                     <View style={styles.titleContainer}>
                         <Text style={styles.routeTitle}>
-                            {firstStop} {isCircular ? '↻' : '⇄'} {lastStop}
+                            {firstStop} {isCircular ? '↻' : '→'} {lastStop}
                         </Text>
-                        {isFallback && (
-                            <View style={styles.fallbackNotice}>
-                                <Ionicons name="information-circle" size={14} color="#F59E0B" />
-                                <Text style={styles.fallbackText}>Stop order may be approximate</Text>
-                            </View>
-                        )}
                         <View style={styles.statsContainer}>
                             <View style={styles.stat}>
                                 <Ionicons name="location" size={14} color="#6B7280" />
                                 <Text style={styles.statText}>{stopCount} STOPS</Text>
                             </View>
-                            {isCircular && (
-                                <>
-                                    <View style={styles.statDivider} />
-                                    <View style={styles.stat}>
-                                        <Ionicons name="sync" size={14} color="#6B7280" />
-                                        <Text style={styles.statText}>CIRCULAR</Text>
-                                    </View>
-                                </>
-                            )}
+                            <View style={styles.statDivider} />
+                            <View style={styles.stat}>
+                                <Ionicons name="bus" size={14} color="#6B7280" />
+                                <Text style={styles.statText}>
+                                    {(activeDirection.service_type || 'Ordinary').toUpperCase()}
+                                </Text>
+                            </View>
+                            <View style={styles.statDivider} />
+                            <View style={styles.stat}>
+                                <Ionicons name="radio" size={14} color={liveVehicles.length > 0 ? '#10B981' : '#6B7280'} />
+                                <Text style={styles.statText}>
+                                    {loadingLive && liveVehicles.length === 0
+                                        ? 'CHECKING'
+                                        : `${liveVehicles.length} LIVE`}
+                                </Text>
+                            </View>
                         </View>
+                        {hasMultipleDirs && (
+                            <View style={styles.fallbackNotice}>
+                                <Pressable
+                                    style={styles.retryButton}
+                                    onPress={() => setDirectionIdx((prev) => (prev + 1) % directions.length)}
+                                >
+                                    <Text style={styles.retryButtonText}>
+                                        Switch direction ({directionIdx + 1}/{directions.length})
+                                    </Text>
+                                </Pressable>
+                            </View>
+                        )}
+                        {liveVehicles.length > 0 && (
+                            <Text style={styles.fallbackText}>
+                                {liveVehicles.slice(0, 3).map(v => `${v.vehicle_no}${v.next_stop_name ? ` → ${v.next_stop_name}` : ''}`).join(' • ')}
+                            </Text>
+                        )}
                     </View>
 
                     {/* Stops List - Scrollable */}
@@ -150,13 +175,13 @@ export default function RouteDetailsModal({ visible, routeId, onClose }: RouteDe
                         scrollEnabled={true}
                     >
                         <View style={styles.routeLine}>
-                            {sortedStops.map((stop: any, index: number) => {
+                            {sortedStops.map((stop, index) => {
                                 const isFirst = index === 0;
                                 const isLast = index === stopCount - 1;
-                                const stopName = stop.properties?.name || 'Unknown Stop';
+                                const stopName = stop.name || 'Unknown Stop';
 
                                 return (
-                                    <View key={`${stopName}-${index}`} style={styles.stopItemWrapper}>
+                                    <View key={`${stop.stop_id || stopName}-${index}`} style={styles.stopItemWrapper}>
                                         {!isLast && (
                                             <View style={styles.lineSegmentContainer}>
                                                 <View style={styles.lineSegment} />
@@ -190,7 +215,7 @@ export default function RouteDetailsModal({ visible, routeId, onClose }: RouteDe
             )}
 
             {/* Error State */}
-            {!loading && (!routeData || stops.length === 0) && (
+            {!loading && (!routeData || sortedStops.length === 0) && (
                 <View style={styles.errorContainer}>
                     <Ionicons name="alert-circle" size={48} color="#EF4444" />
                     <Text style={styles.errorText}>Failed to load route details</Text>

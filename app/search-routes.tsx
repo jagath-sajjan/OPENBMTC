@@ -1,7 +1,7 @@
 import { View, Text, TextInput, StyleSheet, Pressable, FlatList, ActivityIndicator, useWindowDimensions } from 'react-native';
 import { SafeAreaView, Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { searchAll, searchStopsAPI, searchRoutesAPI } from '../utils/api';
 import type { Stop, Route } from '../types/database';
@@ -22,6 +22,7 @@ export default function SearchRoutesScreen() {
     const [error, setError] = useState<string | null>(null);
     const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
     const [modalVisible, setModalVisible] = useState(false);
+    const requestIdRef = useRef(0);
 
     const isSmallPhone = width < 375;
     const isTablet = width >= 768;
@@ -32,44 +33,53 @@ export default function SearchRoutesScreen() {
 
     // Debounced search
     useEffect(() => {
+        const trimmed = searchQuery.trim();
+        if (trimmed.length < 1) {
+            requestIdRef.current += 1;
+            setStops([]);
+            setRoutes([]);
+            setError(null);
+            setLoading(false);
+            return;
+        }
+
         const timer = setTimeout(() => {
-            if (searchQuery.length >= 2) {
-                handleSearch();
-            } else {
-                setStops([]);
-                setRoutes([]);
-                setError(null);
-            }
-        }, 300);
+            void handleSearch(trimmed);
+        }, 250);
 
         return () => clearTimeout(timer);
     }, [searchQuery, searchMode]);
 
-    const handleSearch = async () => {
-        if (searchQuery.length < 2) return;
-
+    const handleSearch = async (query: string) => {
+        const currentReqId = ++requestIdRef.current;
         setLoading(true);
         setError(null);
 
         try {
             if (searchMode === 'stops') {
-                const result = await searchStopsAPI(searchQuery, 10);
+                const result = await searchStopsAPI(query, 15);
+                if (currentReqId !== requestIdRef.current) return;
                 setStops(result.stops);
                 setRoutes([]);
             } else if (searchMode === 'routes') {
-                const result = await searchRoutesAPI(searchQuery, 10);
+                const result = await searchRoutesAPI(query, 15);
+                if (currentReqId !== requestIdRef.current) return;
                 setRoutes(result.routes);
                 setStops([]);
             } else {
-                const result = await searchAll(searchQuery, 10);
+                const result = await searchAll(query, 12);
+                if (currentReqId !== requestIdRef.current) return;
                 setStops(result.stops);
                 setRoutes(result.routes);
             }
         } catch (err) {
+            if (currentReqId !== requestIdRef.current) return;
             setError('Failed to search. Please try again.');
             console.error('Search error:', err);
         } finally {
-            setLoading(false);
+            if (currentReqId === requestIdRef.current) {
+                setLoading(false);
+            }
         }
     };
 
@@ -80,7 +90,13 @@ export default function SearchRoutesScreen() {
                 pressed && styles.resultCardPressed
             ]}
             onPress={() => {
-                router.push({ pathname: '/stop-details', params: { id: item.id || item._id, name: item.name } });
+                router.push({
+                    pathname: '/stop-details',
+                    params: {
+                        id: item.chalo_stop_id || item.id || item._id,
+                        name: item.name,
+                    }
+                });
             }}
         >
             <View style={[styles.resultIcon, { backgroundColor: '#A8E5BC' }]}>
@@ -88,8 +104,9 @@ export default function SearchRoutesScreen() {
             </View>
             <View style={styles.resultContent}>
                 <Text style={styles.resultTitle}>{item.name}</Text>
-                <Text style={styles.resultSubtitle}>
-                    {item.route_count} route{item.route_count !== 1 ? 's' : ''} • {item.trip_count} trips
+                <Text style={styles.resultSubtitle} numberOfLines={1}>
+                    {item.route_count} route{item.route_count !== 1 ? 's' : ''}
+                    {item.name_kn ? ` • ${item.name_kn}` : ''}
                 </Text>
             </View>
             <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
@@ -114,6 +131,7 @@ export default function SearchRoutesScreen() {
                 <Text style={styles.resultTitle}>{item.name}</Text>
                 <Text style={styles.resultSubtitle} numberOfLines={1}>
                     {item.full_name}
+                    {item.service_type && item.service_type !== 'Ordinary' ? ` • ${item.service_type}` : ''}
                 </Text>
             </View>
             <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
@@ -218,7 +236,7 @@ export default function SearchRoutesScreen() {
                             </View>
                         )}
 
-                        {!loading && !error && searchQuery.length >= 2 && (
+                        {!loading && !error && searchQuery.trim().length >= 1 && (
                             <FlatList
                                 data={[]}
                                 renderItem={() => null}
@@ -228,8 +246,8 @@ export default function SearchRoutesScreen() {
                                         {showRoutes && routes.length > 0 && (
                                             <>
                                                 {renderSectionHeader('Routes', routes.length)}
-                                                {routes.map((route) => (
-                                                    <View key={route._id}>
+                                                {routes.map((route, idx) => (
+                                                    <View key={`${route._id || route.name}-${idx}`}>
                                                         {renderRouteItem({ item: route })}
                                                     </View>
                                                 ))}
@@ -240,8 +258,8 @@ export default function SearchRoutesScreen() {
                                         {showStops && stops.length > 0 && (
                                             <>
                                                 {renderSectionHeader('Stops', stops.length)}
-                                                {stops.map((stop) => (
-                                                    <View key={stop._id}>
+                                                {stops.map((stop, idx) => (
+                                                    <View key={`${stop._id || stop.name}-${idx}`}>
                                                         {renderStopItem({ item: stop })}
                                                     </View>
                                                 ))}
@@ -263,12 +281,12 @@ export default function SearchRoutesScreen() {
                             />
                         )}
 
-                        {!loading && !error && searchQuery.length < 2 && (
+                        {!loading && !error && searchQuery.trim().length < 1 && (
                             <View style={styles.emptyContainer}>
                                 <Ionicons name="search-outline" size={64} color="#D1D5DB" />
                                 <Text style={styles.emptyText}>Start searching</Text>
                                 <Text style={styles.emptySubtext}>
-                                    Enter at least 2 characters to search
+                                    Enter a route number or stop name
                                 </Text>
                             </View>
                         )}

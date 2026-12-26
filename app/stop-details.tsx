@@ -3,8 +3,8 @@ import { SafeAreaView, Edge, useSafeAreaInsets } from 'react-native-safe-area-co
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import type { Stop } from '../types/database';
-import { getStopById, getStopByName, getRouteEndpoints, RouteEndpoints } from '../utils/api';
+import type { Stop, LiveEta } from '../types/database';
+import { getStopById, getStopByName, getRouteEndpoints, getLiveEtaAPI, RouteEndpoints } from '../utils/api';
 import RouteDetailsModal from '../components/RouteDetailsModal';
 
 type RouteSummary = RouteEndpoints & { error?: boolean };
@@ -21,7 +21,9 @@ export default function StopDetailsScreen() {
 
     const [stop, setStop] = useState<Stop | null>(null);
     const [routeIds, setRouteIds] = useState<string[]>([]);
+    const [loadedCount, setLoadedCount] = useState(24);
     const [routeSummaries, setRouteSummaries] = useState<Record<string, RouteSummary>>({});
+    const [routeEtas, setRouteEtas] = useState<Record<string, LiveEta[]>>({});
     const [loadingStop, setLoadingStop] = useState(false);
     const [loadingRoutes, setLoadingRoutes] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -46,7 +48,9 @@ export default function StopDetailsScreen() {
             setLoadingStop(true);
             setError(null);
             try {
-                const found = stopId ? await getStopById(stopId) : await getStopByName(stopName);
+                const found = stopId
+                    ? await getStopById(stopId, stopName)
+                    : await getStopByName(stopName);
                 if (!found) {
                     setError('Stop not found');
                     setStop(null);
@@ -72,13 +76,18 @@ export default function StopDetailsScreen() {
         const uniqueRoutes = Array.from(new Set((stop.route_list || []).filter(Boolean)));
 
         setRouteIds(uniqueRoutes);
+        setLoadedCount(24);
         setRouteSummaries({});
+        setRouteEtas({});
         setLoadingRoutes(true);
+
+        const chaloStopId = stop.chalo_stop_id || stop.stop_ids?.[0] || null;
+        const initialRoutes = uniqueRoutes.slice(0, 24);
 
         const loadRoutes = async () => {
             const batchSize = 6;
-            for (let i = 0; i < uniqueRoutes.length; i += batchSize) {
-                const batch = uniqueRoutes.slice(i, i + batchSize);
+            for (let i = 0; i < initialRoutes.length; i += batchSize) {
+                const batch = initialRoutes.slice(i, i + batchSize);
                 const results = await Promise.all(
                     batch.map(async routeId => {
                         try {
@@ -106,17 +115,69 @@ export default function StopDetailsScreen() {
             }
         };
 
-        loadRoutes();
+        // Load live ETAs for the first 6 routes serving this stop
+        const loadEtas = async () => {
+            if (!chaloStopId) return;
+            const topRoutes = uniqueRoutes.slice(0, 6);
+            const results = await Promise.all(
+                topRoutes.map(async routeId => {
+                    try {
+                        const res = await getLiveEtaAPI(chaloStopId, routeId);
+                        return [routeId, res.arrivals || []] as [string, LiveEta[]];
+                    } catch {
+                        return [routeId, []] as [string, LiveEta[]];
+                    }
+                })
+            );
+            if (cancelled) return;
+            const nextEtas: Record<string, LiveEta[]> = {};
+            results.forEach(([routeId, arrivals]) => {
+                if (arrivals.length > 0) nextEtas[routeId] = arrivals;
+            });
+            setRouteEtas(nextEtas);
+        };
+
+        void loadRoutes();
+        void loadEtas();
 
         return () => {
             cancelled = true;
         };
-    }, [stop?.name]);
+    }, [stop]);
+
+    const loadMoreRouteSummaries = async () => {
+        if (loadedCount >= routeIds.length || loadingRoutes) return;
+        const nextBatch = routeIds.slice(loadedCount, loadedCount + 12);
+        if (nextBatch.length === 0) return;
+        setLoadedCount((prev) => prev + nextBatch.length);
+        setLoadingRoutes(true);
+        try {
+            const results = await Promise.all(
+                nextBatch.map(async (routeId) => {
+                    try {
+                        return await getRouteEndpoints(routeId);
+                    } catch {
+                        return { routeId, from: '', to: '', isCircular: false, stopCount: 0, error: true };
+                    }
+                })
+            );
+            setRouteSummaries((prev) => {
+                const next = { ...prev };
+                results.forEach((r) => {
+                    next[r.routeId] = r;
+                });
+                return next;
+            });
+        } finally {
+            setLoadingRoutes(false);
+        }
+    };
 
     const renderRouteItem = ({ item }: { item: string }) => {
         const summary = routeSummaries[item];
         const isLoading = !summary;
         const hasError = summary?.error;
+        const nextArrival = routeEtas[item]?.[0];
 
         return (
             <Pressable
@@ -161,7 +222,13 @@ export default function StopDetailsScreen() {
                     {summary?.isCircular ? ' • Circular' : ''}
                 </Text>
                 {summary && !summary.error && summary.stopCount > 0 && (
-                    <Text style={styles.routeStops}>{summary.stopCount} stops</Text>
+                    <Text style={styles.routeStops}>
+                        {summary.stopCount} stops
+                        {summary.serviceType && summary.serviceType !== 'Ordinary' ? ` • ${summary.serviceType}` : ''}
+                        {nextArrival
+                            ? ` • Live: ${nextArrival.eta_minutes <= 0 ? 'Arriving' : `${nextArrival.eta_minutes} min`}${nextArrival.distance_meters !== null ? ` (${nextArrival.distance_meters < 1000 ? `${nextArrival.distance_meters}m` : `${(nextArrival.distance_meters / 1000).toFixed(1)}km`})` : ''}`
+                            : ''}
+                    </Text>
                 )}
                 {isLoading && (
                     <View style={styles.routeLoading}>
@@ -220,8 +287,15 @@ export default function StopDetailsScreen() {
                                         setRouteSummaries({});
                                         setLoadingRoutes(false);
                                         setLoadingStop(true);
-                                        (stopId ? getStopById(stopId) : getStopByName(stopName))
-                                            .then(found => setStop(found))
+                                        (stopId ? getStopById(stopId, stopName) : getStopByName(stopName))
+                                            .then(found => {
+                                                if (!found) {
+                                                    setError('Stop not found');
+                                                    setStop(null);
+                                                    return;
+                                                }
+                                                setStop(found);
+                                            })
                                             .catch(err => {
                                                 console.error('Error loading stop details:', err);
                                                 setError('Failed to load stop details');
@@ -244,6 +318,7 @@ export default function StopDetailsScreen() {
                                         <Text style={styles.stopName}>{stop.name}</Text>
                                         <Text style={styles.stopMeta}>
                                             {routeIds.length} route{routeIds.length !== 1 ? 's' : ''} pass through this stop
+                                            {stop.name_kn ? `\n${stop.name_kn}` : ''}
                                         </Text>
                                     </View>
                                 </View>
@@ -257,11 +332,13 @@ export default function StopDetailsScreen() {
 
                                 {routeIds.length > 0 && (
                                     <FlatList
-                                        data={routeIds}
+                                        data={routeIds.slice(0, loadedCount)}
                                         keyExtractor={(item) => item}
                                         renderItem={renderRouteItem}
                                         showsVerticalScrollIndicator={false}
                                         style={styles.routeList}
+                                        onEndReached={() => void loadMoreRouteSummaries()}
+                                        onEndReachedThreshold={0.4}
                                         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
                                     />
                                 )}

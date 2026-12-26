@@ -1,11 +1,11 @@
 import { View, Text, StyleSheet, Pressable, FlatList, ActivityIndicator, useWindowDimensions, Platform } from 'react-native';
 import { SafeAreaView, Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import * as Linking from 'expo-linking';
-import { getAllStops } from '../utils/api';
+import { getNearbyStopsAPI } from '../utils/api';
 import type { Stop } from '../types/database';
 
 // Only import native Slider on non-web
@@ -14,27 +14,21 @@ if (Platform.OS !== 'web') {
     NativeSlider = require('@react-native-community/slider').default;
 }
 
-const MIN_KM = 5;
-const MAX_KM = 12;
-const STEP_KM = 1;
+const MIN_KM = 0.5;
+const MAX_KM = 10;
+const STEP_KM = 0.5;
+const DEFAULT_KM = 2;
 
-const formatKm = (value: number) => `${Math.round(value)}`;
+const formatKm = (value: number) => (value % 1 === 0 ? `${value}` : value.toFixed(1));
 
-const haversineKm = (lat1: number, lon1: number, lat2: number, lon2: number) => {
-    const toRad = (v: number) => (v * Math.PI) / 180;
-    const dLat = toRad(lat2 - lat1);
-    const dLon = toRad(lon2 - lon1);
-    const a =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-        Math.sin(dLon / 2) * Math.sin(dLon / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return 6371 * c;
+const formatDistance = (meters: number) => {
+    if (meters < 1000) return `${Math.round(meters)} m away`;
+    return `${(meters / 1000).toFixed(1)} km away`;
 };
 
 type StopDistance = {
     stop: Stop;
-    distanceKm: number;
+    distanceMeters: number;
 };
 
 export default function NearestStopsScreen() {
@@ -42,7 +36,7 @@ export default function NearestStopsScreen() {
     const insets = useSafeAreaInsets();
     const router = useRouter();
 
-    const [radiusKm, setRadiusKm] = useState(MIN_KM);
+    const [radiusKm, setRadiusKm] = useState(DEFAULT_KM);
     const [loading, setLoading] = useState(false);
     const [loadingStops, setLoadingStops] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -80,6 +74,24 @@ export default function NearestStopsScreen() {
         }
     };
 
+    const fetchNearby = async (coords: { latitude: number; longitude: number }, km: number) => {
+        setLoadingStops(true);
+        setError(null);
+        try {
+            const res = await getNearbyStopsAPI(coords.latitude, coords.longitude, km * 1000, 60, true);
+            const items: StopDistance[] = res.stops.map((stop) => ({
+                stop,
+                distanceMeters: stop.distance_meters ?? 0,
+            }));
+            setStopsWithDistance(items);
+        } catch (err) {
+            console.error('Error loading nearest stops:', err);
+            setError('Failed to load nearby stops');
+        } finally {
+            setLoadingStops(false);
+        }
+    };
+
     const loadLocationAndStops = async () => {
         setLoading(true);
         setError(null);
@@ -92,32 +104,24 @@ export default function NearestStopsScreen() {
                 longitude: location.coords.longitude,
             };
             setUserLocation(coords);
-
-            setLoadingStops(true);
-            const allStops = await getAllStops();
-            const computed = allStops
-                .filter(stop => stop.geometry?.coordinates || stop.location?.coordinates)
-                .map(stop => {
-                    const coordsArray = (stop.geometry?.coordinates || stop.location?.coordinates) as number[];
-                    const [lon, lat] = coordsArray;
-                    const distanceKm = haversineKm(coords.latitude, coords.longitude, lat, lon);
-                    return { stop, distanceKm };
-                })
-                .sort((a, b) => a.distanceKm - b.distanceKm);
-
-            setStopsWithDistance(computed);
+            await fetchNearby(coords, radiusKm);
         } catch (err) {
-            console.error('Error loading nearest stops:', err);
-            setError('Failed to load nearby stops');
+            console.error('Error loading location:', err);
+            setError('Failed to get current location');
         } finally {
             setLoading(false);
-            setLoadingStops(false);
         }
     };
 
-    const filteredStops = useMemo(() => {
-        return stopsWithDistance.filter(item => item.distanceKm <= radiusKm);
-    }, [stopsWithDistance, radiusKm]);
+    useEffect(() => {
+        if (!userLocation) return;
+        const timer = setTimeout(() => {
+            void fetchNearby(userLocation, radiusKm);
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [radiusKm, userLocation]);
+
+    const filteredStops = stopsWithDistance;
 
     const openInMaps = (stop: Stop) => {
         const coordsArray = (stop.geometry?.coordinates || stop.location?.coordinates) as number[] | undefined;
@@ -128,22 +132,39 @@ export default function NearestStopsScreen() {
     };
 
     const renderStopItem = ({ item }: { item: StopDistance }) => (
-        <View style={styles.stopCard}>
+        <Pressable
+            style={styles.stopCard}
+            onPress={() => {
+                router.push({
+                    pathname: '/stop-details',
+                    params: {
+                        id: item.stop.chalo_stop_id || item.stop.id || item.stop._id,
+                        name: item.stop.name,
+                    },
+                });
+            }}
+        >
             <View style={styles.stopInfo}>
                 <Text style={styles.stopName}>{item.stop.name}</Text>
-                <Text style={styles.stopDistance}>{formatKm(item.distanceKm)} km away</Text>
+                <Text style={styles.stopDistance}>
+                    {formatDistance(item.distanceMeters)}
+                    {item.stop.route_count > 0 ? ` • ${item.stop.route_count} route${item.stop.route_count !== 1 ? 's' : ''}` : ''}
+                </Text>
             </View>
             <Pressable
                 style={({ pressed }) => [
                     styles.mapsButton,
                     pressed && styles.mapsButtonPressed
                 ]}
-                onPress={() => openInMaps(item.stop)}
+                onPress={(e) => {
+                    e.stopPropagation?.();
+                    openInMaps(item.stop);
+                }}
             >
                 <Ionicons name="map" size={18} color="#1F2937" />
                 <Text style={styles.mapsButtonText}>Maps</Text>
             </Pressable>
-        </View>
+        </Pressable>
     );
 
     return (
